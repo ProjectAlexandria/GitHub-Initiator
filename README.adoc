@@ -1,0 +1,56 @@
+= github-initiator
+
+Initiator: starts analyses for repositories of a GitHub organisation, one analysis per branch. Kotlin, Boot 4.2.x, Java 25.
+
+== What it does
+
+. Runs once shortly after start and then every 24 hours (`@Scheduled(fixedRate = 24h)`). Restart the service to trigger a run.
+. For every configured source it finds or creates the rows `source`, `project`, `version`, and a new `analysis`.
+. Clones each branch (JGit, `github-api` for the listing) to `<sharedfolder>/<analysis-id>`. A branch is a `version`; the default branch is flagged.
+. Starts a process instance via the engine REST API (`POST <camunda-endpoint>/process-definition/key/<key>/start`).
+  Business key = analysis id. String variables: `project_identifier`, `version_name`, `source_type`, `source_name`, `path` (analysis folder).
+
+No Camunda topic is subscribed: initiators only start processes.
+
+== Configuration
+
+Config dir in the config-server: `alexandria-github-initiator/application.yml`.
+
+[cols="2,3"]
+|===
+|Key|Meaning
+|`alexandria.initiator.github.sources[n].id`|unique source id (sample: `2`)
+|`alexandria.initiator.github.sources[n].name`|display name
+|`alexandria.initiator.github.sources[n].organization`|GitHub organisation to scan
+|`alexandria.initiator.github.sources[n].accessUsername` / `accessToken`|credentials (read access is enough)
+|`alexandria.initiator.github.sources[n].repositoryNamePattern`|optional regex filter for repository names
+|`alexandria.initiator.github.sources[n].branchNamePattern`|optional regex filter for branch names
+|`alexandria.initiator.github.cron`|declared (default `5/* * * * * *`) but currently **not used**: the schedule is fixed at 24 h
+|`alexandria.sharedfolder`|base folder, default `/alexandriadata`
+|`alexandria.camunda-endpoint`|engine REST URL
+|`alexandria.process-definition-key`|process to start, default `alexandria-default`
+|===
+
+Never commit real tokens; the config-server defaults contain placeholders only.
+
+== Database
+
+Writes `source`, `project`, `project_metadata`, `version`, `version_metadata`, `analysis`. The schema is duplicated in every initiator; keep them in sync.
+
+== Build, run, test
+
+Needs JDK 25 (the Maven wrapper is included; it is not committed as executable, so call it with `sh`).
+
+[source,bash]
+----
+sh ./mvnw -B -ntp verify        # build and run the tests
+docker build -t github-initiator .   # container image (multi-stage build)
+SPRING_CLOUD_CONFIG_URI=http://localhost:8080 SPRING_PROFILES_ACTIVE=config-server \
+  java -jar target/github-initiator-*.jar     # run against a config-server
+----
+
+In production the service runs from docker-compose, see the https://github.com/ProjectAlexandria/monorepo-workspace/tree/main/docs/run-guide.md[run guide]. Configuration comes from the
+config-server (`SPRING_CLOUD_CONFIG_URI`, profile `config-server`); without that profile the service starts
+without remote config.
+
+Tests: no automated tests yet (`./mvnw verify` only compiles and packages).
